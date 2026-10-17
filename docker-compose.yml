@@ -1,9 +1,8 @@
-version: '3.8'
-
 services:
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio:latest-dev
     container_name: aws-s3-simulator
+    user: root
     command: server /data --console-address ":9090"
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
