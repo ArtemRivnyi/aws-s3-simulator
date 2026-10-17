@@ -25,8 +25,8 @@ RUN apt-get update && \
   apt-get install -y --no-install-recommends curl && \
   rm -rf /var/lib/apt/lists/*
 
-# Install MinIO binary from official Quay MinIO image
-COPY --from=quay.io/minio/minio:latest /usr/bin/minio /usr/local/bin/minio
+# Install MinIO binary from Chainguard MinIO image
+COPY --from=cgr.dev/chainguard/minio:latest /usr/bin/minio /usr/local/bin/minio
 RUN chmod +x /usr/local/bin/minio
 
 # Copy wheels and install dependencies
