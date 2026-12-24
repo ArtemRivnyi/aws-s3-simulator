@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark" data-theme="dark">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="A small S3-style storage dashboard on MinIO: create buckets, upload, download and delete files.">
     <title>AWS S3 Simulator - Dashboard</title>
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -280,6 +281,9 @@
             color: #f1f5f9 !important;
             border-color: rgba(102, 126, 234, 0.2) !important;
         }
+        .list-group-item .btn { color: inherit; }
+        .list-group-item .btn-outline-danger { color: #f1808a; }
+        .list-group-item.selected { background: rgba(102, 126, 234, 0.25) !important; }
         .list-group-item:hover { background: rgba(102, 126, 234, 0.1) !important; color: white !important;}
         .form-control {
             background: rgba(10, 15, 30, 0.6) !important;
@@ -316,7 +320,6 @@
         .footer { background: transparent !important; border: none !important;}
         
         /* Remove Theme Toggle Logic */
-        #theme-toggle { display: none !important; }
 
         /* Responsive Media Queries */
         @media (max-width: 768px) {
@@ -396,7 +399,7 @@
             background-color: #050505;
         }
         .progress-bar-initial {
-            width: 0%;
+            width: 100%;
         }
         .grow {
             flex-grow: 1 !important;
@@ -421,11 +424,6 @@
                                 class="fas fa-book me-1"></i>API Docs</a></li>
                     <li class="nav-item"><a class="nav-link" href="/metrics" target="_blank"><i
                                 class="fas fa-chart-line me-1"></i>Metrics</a></li>
-                    <li class="nav-item ms-2">
-                        <button class="btn btn-outline-light btn-sm" id="theme-toggle" onclick="toggleTheme()">
-                            <i class="fas fa-moon"></i>
-                        </button>
-                    </li>
                     <li class="nav-item ms-3">
                         <span id="status-badge" class="badge bg-secondary">Checking...</span>
                     </li>
@@ -480,7 +478,7 @@
 
         <div class="row">
             <!-- Bucket Manager -->
-            <div class="col-md-4">
+            <div class="col-md-4 mb-4">
                 <div class="card h-100">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span><i class="fas fa-folder me-2"></i>Buckets</span>
@@ -496,7 +494,7 @@
             </div>
 
             <!-- File Browser -->
-            <div class="col-md-8">
+            <div class="col-md-8 mb-4">
                 <div class="card h-100">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span id="current-bucket-label"><i class="fas fa-file me-2"></i>Files</span>
@@ -513,7 +511,7 @@
                                     <tr>
                                         <th class="ps-4">Name</th>
                                         <th>Size</th>
-                                        <th>Last Modified</th>
+                                        <th class="d-none d-sm-table-cell">Last Modified</th>
                                         <th class="text-end pe-4">Actions</th>
                                     </tr>
                                 </thead>
@@ -580,9 +578,18 @@
         </div>
     </div>
 
+    <div class="toast-container position-fixed bottom-0 end-0 p-3">
+        <div id="message" class="toast align-items-center border-0" role="status" aria-live="polite">
+            <div class="d-flex">
+                <div class="toast-body"></div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+            </div>
+        </div>
+    </div>
+
     <footer class="footer mt-auto">
         <div class="container">
-            <span class="text-muted">© 2025 AWS S3 Simulator. Built with ❤️ by Artem Rivnyi.</span>
+            <span class="text-muted">© 2026 AWS S3 Simulator. Built with ❤️ by Artem Rivnyi.</span>
         </div>
     </footer>
 
@@ -601,31 +608,30 @@
             setInterval(loadStats, 30000); // Refresh stats every 30s
         });
 
-        // Theme Toggle
-        function initTheme() {
-            const savedTheme = localStorage.getItem('theme') || 'light';
-            document.documentElement.setAttribute('data-theme', savedTheme);
-            updateThemeIcon(savedTheme);
+        function showMessage(text, ok = false) {
+            const toast = document.getElementById('message');
+            toast.classList.toggle('text-bg-success', ok);
+            toast.classList.toggle('text-bg-danger', !ok);
+            toast.querySelector('.toast-body').textContent = text;
+            bootstrap.Toast.getOrCreateInstance(toast).show();
         }
 
-        function toggleTheme() {
-            const currentTheme = document.documentElement.getAttribute('data-theme');
-            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-            document.documentElement.setAttribute('data-theme', newTheme);
-            localStorage.setItem('theme', newTheme);
-            updateThemeIcon(newTheme);
-        }
-
-        function updateThemeIcon(theme) {
-            const btn = document.getElementById('theme-toggle');
-            if (theme === 'dark') {
-                btn.innerHTML = '<i class="fas fa-sun"></i>';
-                btn.classList.replace('btn-outline-light', 'btn-outline-warning');
-            } else {
-                btn.innerHTML = '<i class="fas fa-moon"></i>';
-                btn.classList.replace('btn-outline-warning', 'btn-outline-light');
+        // Calls the API and throws an Error with a readable message when it fails
+        async function api(path, options) {
+            let res;
+            try {
+                res = await fetch(`/api/v1${path}`, options);
+            } catch {
+                throw new Error('No connection to the server');
             }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) throw new Error(data.error || 'Something went wrong');
+            return data;
         }
+
+        const bucketPath = name => `/buckets/${encodeURIComponent(name)}`;
+        const filePath = (bucket, file) =>
+            `${bucketPath(bucket)}/objects/${file.split('/').map(encodeURIComponent).join('/')}`;
 
         // Health Check
         async function checkHealth() {
@@ -641,145 +647,182 @@
                     badge.textContent = 'System Degraded';
                 }
             } catch (e) {
-                console.error('Health check failed', e);
+                const badge = document.getElementById('status-badge');
+                badge.className = 'badge bg-danger';
+                badge.textContent = 'Offline';
             }
         }
 
         // Stats
         async function loadStats() {
             try {
-                const res = await fetch('/api/v1/stats/');
-                const data = await res.json();
-                document.getElementById('stats-buckets').textContent = data.buckets || 0;
-                document.getElementById('stats-objects').textContent = data.objects || 0;
-                document.getElementById('stats-storage').textContent = formatBytes(data.storage_used_bytes || 0);
+                const data = await api('/stats/');
+                document.getElementById('stats-buckets').textContent = data.buckets;
+                document.getElementById('stats-objects').textContent = data.objects;
+                document.getElementById('stats-storage').textContent = formatBytes(data.storage_used_bytes);
             } catch (e) {
                 console.error('Failed to load stats', e);
             }
         }
 
         // Buckets
-        async function loadBuckets() {
-            try {
-                const res = await fetch('/api/v1/buckets/');
-                const data = await res.json();
-                const list = document.getElementById('bucket-list');
-                list.innerHTML = '';
+        function notice(text) {
+            const el = document.createElement('div');
+            el.className = 'text-center p-3 text-muted';
+            el.textContent = text;
+            return el;
+        }
 
-                if (data.buckets && data.buckets.length > 0) {
-                    data.buckets.forEach(bucket => {
-                        const item = document.createElement('button');
-                        item.className = `list-group-item list-group-item-action d-flex justify-content-between align-items-center ${currentBucket === bucket ? 'active' : ''}`;
-                        item.innerHTML = `
-                            <span><i class="fas fa-database text-warning me-2"></i>${bucket}</span>
-                            <span class="badge bg-secondary rounded-pill delete-btn" onclick="deleteBucket(event, '${bucket}')" title="Delete Bucket">
-                                <i class="fas fa-trash-alt"></i>
-                            </span>
-                        `;
-                        item.onclick = (e) => {
-                            if (!e.target.closest('.delete-btn')) selectBucket(bucket);
-                        };
-                        list.appendChild(item);
-                    });
-                } else {
-                    list.innerHTML = '<div class="text-center p-3 text-muted">No buckets found</div>';
-                }
+        async function loadBuckets() {
+            const list = document.getElementById('bucket-list');
+            let buckets;
+            try {
+                ({ buckets } = await api('/buckets/'));
             } catch (e) {
-                console.error('Failed to load buckets', e);
+                list.replaceChildren(notice(e.message));
+                return;
             }
+            if (!buckets.length) {
+                list.replaceChildren(notice('No buckets yet. Create one with the + button.'));
+                return;
+            }
+            list.replaceChildren(...buckets.map(bucket => {
+                const item = document.createElement('div');
+                item.className = 'list-group-item d-flex justify-content-between align-items-center p-0';
+                item.dataset.bucket = bucket;
+                item.innerHTML = `
+                    <button type="button" class="bucket-name btn text-start grow px-3 py-2 text-break">
+                        <i class="fas fa-database text-warning me-2"></i><span></span>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger me-3" title="Delete bucket">
+                        <i class="fas fa-trash-alt"></i>
+                    </button>`;
+                const [open, remove] = item.querySelectorAll('button');
+                open.querySelector('span').textContent = bucket;
+                open.onclick = () => selectBucket(bucket);
+                remove.setAttribute('aria-label', `Delete bucket ${bucket}`);
+                remove.onclick = () => deleteBucket(bucket);
+                return item;
+            }));
+            markSelected();
+        }
+
+        function markSelected() {
+            document.querySelectorAll('#bucket-list [data-bucket]').forEach(item =>
+                item.classList.toggle('selected', item.dataset.bucket === currentBucket));
         }
 
         async function createBucket() {
-            const name = document.getElementById('newBucketName').value;
-
-            // Validation
-            const regex = /^[a-z0-9.-]{3,63}$/;
-            if (!regex.test(name)) {
-                alert('Invalid bucket name!\n\nRules:\n- 3 to 63 characters\n- Lowercase letters, numbers, dots (.), and hyphens (-)\n- No spaces or special characters');
+            const input = document.getElementById('newBucketName');
+            const name = input.value.trim();
+            if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name)) {
+                showMessage('Use 3 to 63 lowercase letters, digits, dots or hyphens. Start and end with a letter or digit.');
                 return;
             }
-
             try {
-                const res = await fetch('/api/v1/buckets/', {
+                await api('/buckets/', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ bucket_name: name })
                 });
-
-                const data = await res.json();
-
-                if (res.ok) {
-                    bootstrap.Modal.getInstance(document.getElementById('createBucketModal')).hide();
-                    document.getElementById('newBucketName').value = '';
-                    loadBuckets();
-                    loadStats();
-                } else {
-                    alert('Failed to create bucket: ' + (data.error || 'Unknown error'));
-                }
+                bootstrap.Modal.getInstance(document.getElementById('createBucketModal')).hide();
+                input.value = '';
+                await loadBuckets();
+                loadStats();
+                selectBucket(name);
             } catch (e) {
-                console.error(e);
-                alert('Network error');
+                showMessage(e.message);
             }
         }
 
-        async function deleteBucket(e, name) {
-            e.stopPropagation();
+        async function deleteBucket(name) {
             if (!confirm(`Delete bucket "${name}"? This cannot be undone.`)) return;
-
             try {
-                const res = await fetch(`/api/v1/buckets/${name}`, { method: 'DELETE' });
-                if (res.ok) {
-                    if (currentBucket === name) {
-                        currentBucket = null;
-                        document.getElementById('file-list').innerHTML = '<tr><td colspan="4" class="text-center p-5 text-muted">Select a bucket to view files</td></tr>';
-                        document.getElementById('upload-controls').classList.add('d-none');
-                        document.getElementById('current-bucket-label').innerHTML = '<i class="fas fa-file me-2"></i>Files';
-                    }
-                    loadBuckets();
-                    loadStats();
+                await api(bucketPath(name), { method: 'DELETE' });
+                if (currentBucket === name) {
+                    currentBucket = null;
+                    fileNotice('Select a bucket to view files');
+                    document.getElementById('upload-controls').classList.add('d-none');
+                    setBucketLabel('fa-file', 'Files');
                 }
+                showMessage(`Bucket "${name}" deleted`, true);
+                loadBuckets();
+                loadStats();
             } catch (e) {
-                console.error(e);
+                showMessage(e.message);
             }
+        }
+
+        function setBucketLabel(icon, text) {
+            const i = document.createElement('i');
+            i.className = `fas ${icon} me-2`;
+            document.getElementById('current-bucket-label').replaceChildren(i, text);
         }
 
         function selectBucket(name) {
             currentBucket = name;
-            document.querySelectorAll('#bucket-list button').forEach(b => b.classList.remove('active'));
-            event.currentTarget.classList.add('active');
-
-            document.getElementById('current-bucket-label').innerHTML = `<i class="fas fa-folder-open me-2"></i>${name}`;
+            markSelected();
+            setBucketLabel('fa-folder-open', name);
             document.getElementById('upload-controls').classList.remove('d-none');
             loadFiles(name);
         }
 
         // Files
-        async function loadFiles(bucket) {
-            try {
-                const res = await fetch(`/api/v1/buckets/${bucket}/objects`);
-                const data = await res.json();
-                const list = document.getElementById('file-list');
-                list.innerHTML = '';
+        function fileNotice(text) {
+            const cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.className = 'text-center p-5 text-muted';
+            cell.textContent = text;
+            const row = document.createElement('tr');
+            row.append(cell);
+            document.getElementById('file-list').replaceChildren(row);
+        }
 
-                if (data.objects && data.objects.length > 0) {
-                    data.objects.forEach(file => {
-                        const row = document.createElement('tr');
-                        row.innerHTML = `
-                            <td class="ps-4"><i class="far fa-file me-2 text-primary"></i>${file.name}</td>
-                            <td>${formatBytes(file.size)}</td>
-                            <td>${new Date(file.last_modified).toLocaleString()}</td>
-                            <td class="text-end pe-4">
-                                <button class="btn btn-sm btn-outline-primary me-1"><i class="fas fa-download"></i></button>
-                                <button class="btn btn-sm btn-outline-danger"><i class="fas fa-trash"></i></button>
-                            </td>
-                        `;
-                        list.appendChild(row);
-                    });
-                } else {
-                    list.innerHTML = '<tr><td colspan="4" class="text-center p-5 text-muted">No files in this bucket</td></tr>';
-                }
+        async function loadFiles(bucket) {
+            let objects;
+            try {
+                ({ objects } = await api(`${bucketPath(bucket)}/objects`));
             } catch (e) {
-                console.error('Failed to load files', e);
+                fileNotice(e.message);
+                return;
+            }
+            if (bucket !== currentBucket) return; // another bucket was opened meanwhile
+            if (!objects.length) {
+                fileNotice('No files in this bucket');
+                return;
+            }
+            document.getElementById('file-list').replaceChildren(...objects.map(file => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td class="ps-4 text-break"><i class="far fa-file me-2 text-primary"></i><span></span></td>
+                    <td class="text-nowrap"></td>
+                    <td class="d-none d-sm-table-cell"></td>
+                    <td class="text-end pe-4 text-nowrap">
+                        <a class="btn btn-sm btn-outline-primary me-1" title="Download"><i class="fas fa-download"></i></a>
+                        <button type="button" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash"></i></button>
+                    </td>`;
+                row.querySelector('span').textContent = file.name;
+                row.cells[1].textContent = formatBytes(file.size);
+                row.cells[2].textContent = file.last_modified ? new Date(file.last_modified).toLocaleString() : '';
+                const download = row.querySelector('a');
+                download.href = `/api/v1${filePath(bucket, file.name)}`;
+                download.setAttribute('aria-label', `Download ${file.name}`);
+                const remove = row.querySelector('button');
+                remove.setAttribute('aria-label', `Delete ${file.name}`);
+                remove.onclick = () => deleteFile(bucket, file.name);
+                return row;
+            }));
+        }
+
+        async function deleteFile(bucket, name) {
+            if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
+            try {
+                await api(filePath(bucket, name), { method: 'DELETE' });
+                showMessage(`"${name}" deleted`, true);
+                loadFiles(bucket);
+                loadStats();
+            } catch (e) {
+                showMessage(e.message);
             }
         }
 
@@ -806,36 +849,28 @@
 
         async function handleUpload(file) {
             if (!file || !currentBucket) return;
+            if (file.size > 16 * 1024 * 1024) {
+                showMessage('The file is larger than 16 MB');
+                return;
+            }
 
             const formData = new FormData();
             formData.append('file', file);
             formData.append('bucket', currentBucket);
 
-            const progressBar = document.querySelector('#uploadProgress .progress-bar');
-            document.getElementById('uploadProgress').classList.remove('d-none');
-            progressBar.style.width = '50%'; // Fake progress for now
-
+            const progress = document.getElementById('uploadProgress');
+            progress.classList.remove('d-none');
             try {
-                const res = await fetch('/api/v1/upload/', {
-                    method: 'POST',
-                    body: formData
-                });
-
-                if (res.ok) {
-                    progressBar.style.width = '100%';
-                    setTimeout(() => {
-                        bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
-                        document.getElementById('uploadProgress').classList.add('d-none');
-                        progressBar.style.width = '0%';
-                        loadFiles(currentBucket);
-                        loadStats();
-                    }, 500);
-                } else {
-                    alert('Upload failed');
-                }
+                await api('/upload/', { method: 'POST', body: formData });
+                bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
+                showMessage(`"${file.name}" uploaded`, true);
+                loadFiles(currentBucket);
+                loadStats();
             } catch (e) {
-                console.error(e);
-                alert('Upload error');
+                showMessage(e.message);
+            } finally {
+                progress.classList.add('d-none');
+                fileInput.value = ''; // so the same file can be picked again
             }
         }
 
