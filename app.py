@@ -3,7 +3,7 @@ import json
 import logging
 import re
 from datetime import datetime
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 from flask_restx import Api, Resource, fields
 from prometheus_flask_exporter import PrometheusMetrics
 from werkzeug.exceptions import BadRequest, NotFound
@@ -55,6 +55,23 @@ MINIO_ACCESS_KEY = os.getenv('MINIO_ROOT_USER', 'minioadmin')
 MINIO_SECRET_KEY = os.getenv('MINIO_ROOT_PASSWORD', 'minioadmin')
 SECURE = os.getenv('MINIO_SECURE', 'false').lower() == 'true'
 
+# S3 errors that are the caller's to fix, with the answer they get
+S3_ERRORS = {
+    'BucketNotEmpty': (409, 'The bucket is not empty. Delete its files first.'),
+    'BucketAlreadyOwnedByYou': (409, 'Bucket already exists'),
+    'NoSuchBucket': (404, 'Bucket not found'),
+    'NoSuchKey': (404, 'File not found'),
+    'InvalidBucketName': (400, 'Invalid bucket name'),
+}
+
+def error_response(error):
+    """Turn a storage error into a JSON body and a matching HTTP status"""
+    if isinstance(error, S3Error) and error.code in S3_ERRORS:
+        status, message = S3_ERRORS[error.code]
+        return {'success': False, 'error': message}, status
+    logger.error(f"Storage error: {error}")
+    return {'success': False, 'error': 'Storage is not available right now'}, 503
+
 # S3 Client wrapper using MinIO SDK
 class S3Client:
     def __init__(self):
@@ -94,16 +111,15 @@ class S3Client:
 
     def create_bucket(self, bucket_name):
         if not self.connected: self.connect()
-        if not self.connected: return {'success': False, 'error': 'Not connected to MinIO'}
+        if not self.connected: return {'success': False, 'error': 'Storage is not available right now'}, 503
 
         try:
             if not self.client.bucket_exists(bucket_name):
                 self.client.make_bucket(bucket_name)
                 return {'success': True, 'bucket': bucket_name}
-            return {'success': False, 'error': 'Bucket already exists'}
+            return {'success': False, 'error': 'Bucket already exists'}, 409
         except Exception as e:
-            logger.error(f"Error creating bucket {bucket_name}: {e}")
-            return {'success': False, 'error': str(e)}
+            return error_response(e)
 
     def delete_bucket(self, bucket_name):
         if not self.connected: self.connect()
@@ -112,14 +128,13 @@ class S3Client:
             self.client.remove_bucket(bucket_name)
             return {'success': True, 'bucket': bucket_name}
         except Exception as e:
-            logger.error(f"Error deleting bucket {bucket_name}: {e}")
-            return {'success': False, 'error': str(e)}
+            return error_response(e)
 
     def list_objects(self, bucket_name):
         if not self.connected: self.connect()
         
         try:
-            objects = self.client.list_objects(bucket_name)
+            objects = self.client.list_objects(bucket_name, recursive=True)
             obj_list = []
             for obj in objects:
                 obj_list.append({
@@ -129,8 +144,23 @@ class S3Client:
                 })
             return {'objects': obj_list, 'bucket': bucket_name}
         except Exception as e:
-            logger.error(f"Error listing objects in {bucket_name}: {e}")
-            return {'error': str(e), 'objects': []}
+            return error_response(e)
+
+    def open_object(self, bucket_name, object_name):
+        """Return the open object. The caller must close it."""
+        if not self.connected: self.connect()
+        return self.client.get_object(bucket_name, object_name)
+
+    def delete_object(self, bucket_name, object_name):
+        if not self.connected: self.connect()
+
+        try:
+            # remove_object also succeeds for a missing file, so look first
+            self.client.stat_object(bucket_name, object_name)
+            self.client.remove_object(bucket_name, object_name)
+            return {'success': True, 'bucket': bucket_name, 'object': object_name}
+        except Exception as e:
+            return error_response(e)
 
     def upload_file(self, bucket_name, file_obj, object_name, length):
         if not self.connected: self.connect()
@@ -148,8 +178,7 @@ class S3Client:
             )
             return {'success': True, 'bucket': bucket_name, 'object': object_name}
         except Exception as e:
-            logger.error(f"Error uploading file: {e}")
-            return {'success': False, 'error': str(e)}
+            return error_response(e)
 
     def get_stats(self):
         if not self.connected: self.connect()
@@ -234,6 +263,35 @@ class ObjectList(Resource):
     def get(self, bucket_name):
         return s3_client.list_objects(bucket_name)
 
+@ns_buckets.route('/<string:bucket_name>/objects/<path:object_name>')
+class Object(Resource):
+    @ns_buckets.doc('download_object')
+    @ns_buckets.produces(['application/octet-stream'])
+    def get(self, bucket_name, object_name):
+        try:
+            stored = s3_client.open_object(bucket_name, object_name)
+        except Exception as e:
+            return error_response(e)
+
+        def chunks():
+            try:
+                yield from stored.stream(64 * 1024)
+            finally:
+                stored.close()
+                stored.release_conn()
+
+        # Always a download: a file from a visitor must never open as a page here
+        response = Response(stream_with_context(chunks()), mimetype='application/octet-stream')
+        response.headers.set('Content-Disposition', 'attachment', filename=object_name.rsplit('/', 1)[-1])
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        if stored.headers.get('Content-Length'):
+            response.headers['Content-Length'] = stored.headers['Content-Length']
+        return response
+
+    @ns_buckets.doc('delete_object')
+    def delete(self, bucket_name, object_name):
+        return s3_client.delete_object(bucket_name, object_name)
+
 @ns_upload.route('/')
 class Upload(Resource):
     @ns_upload.doc('upload_file')
@@ -246,6 +304,8 @@ class Upload(Resource):
         
         bucket_name = request.form.get('bucket', 'default')
         object_name = secure_filename(file.filename)
+        if not object_name:
+            return {'error': 'The file name needs at least one Latin letter or digit'}, 400
         
         # Get file size
         file.seek(0, os.SEEK_END)
